@@ -8,6 +8,8 @@ const FETCH_TIMEOUT_MS = 10_000;
 const POLL_MS = 120_000;
 const CLOCK_MS = 30_000;
 export const DISPLAY_POST_LIMIT = 10;
+// 时间标签的固定列宽（"12月20日 06:21" = 14 列 + 1 列间隙），保证信号标记起始列稳定。
+const TIME_COL_WIDTH = 15;
 
 type Relevance = "direct" | "indirect" | "none";
 
@@ -198,55 +200,72 @@ export async function setup(ctx: Plugin.Context) {
   // the theme or mode switches (same pattern as opencode-plugin-agentbar).
   const T = () => ctx.theme;
 
-  const phaseColor = (phase: string) => {
-    const t = T();
-    switch (phase) {
-      case "清晨":
-        return t.text.feedback.info.base;
-      case "上班":
-        return t.text.feedback.success.base;
-      case "可能在线":
-        return t.text.feedback.warning.base;
-      case "周末":
-        return t.text.feedback.info.base;
-      default: // 睡觉 / 未知
-        return t.text.muted;
-    }
-  };
-
+  // 直接信号=需要关注（warning 暖色，不用 error 红——重置是预告不是故障）；
+  // 间接相关=相关背景（info）；无信号=安静（faint）。
   const signalColor = (relevance: Relevance) => {
     const t = T();
-    if (relevance === "direct") return t.text.feedback.error.base;
-    if (relevance === "indirect") return t.text.feedback.warning.base;
+    if (relevance === "direct") return t.text.feedback.warning.base;
+    if (relevance === "indirect") return t.text.feedback.info.base;
     return t.text.faint;
   };
 
+  const marker = (relevance: Relevance) =>
+    relevance === "direct" ? "●" : relevance === "indirect" ? "◐" : "○";
+
+  // ── Shared data (sidebar + timeline dialog) ────────────
+  const [data, setData] = createSignal<RadarData | undefined>(undefined);
+  const [failed, setFailed] = createSignal(false);
+  const [clock, setClock] = createSignal("--:--");
+
+  const load = async () => {
+    try {
+      setData(parseRadar(await fetchRadar()));
+      setFailed(false);
+      const d = data();
+      if (d) setClock(tiboStatus(d.timezone).clock);
+    } catch {
+      setFailed(true);
+    }
+  };
+
+  const tickClock = () => {
+    const d = data();
+    if (d) setClock(tiboStatus(d.timezone).clock);
+  };
+
+  void load();
+  const pollTimer = setInterval(load, POLL_MS);
+  const clockTimer = setInterval(tickClock, CLOCK_MS);
+  onCleanup(() => {
+    clearInterval(pollTimer);
+    clearInterval(clockTimer);
+  });
+
+  const phaseLabel = () => {
+    const d = data();
+    return d ? tiboStatus(d.timezone).phase : "";
+  };
+
+  // ── Sidebar panel (compact timeline) ───────────────────
   function PostRow(props) {
     const p = () => props.post;
     const color = () => signalColor(p().relevance);
-    const marker = () =>
-      p().relevance === "direct"
-        ? "●"
-        : p().relevance === "indirect"
-          ? "◐"
-          : "○";
-    const summary = () => trunc(p().translation || p().original || "", 30);
+    const summary = () => trunc(p().translation || p().original || "", 32);
     return (
-      <box width="100%" flexDirection="column" paddingLeft={1} marginBottom={0}>
+      <box width="100%" flexDirection="column" marginBottom={0}>
         <box width="100%" flexDirection="row">
-          <text fg={T().text.base}>{p().timeLabel}</text>
-          <text fg={T().text.muted}> </text>
-          <text fg={color()}>{marker()} {p().relevanceLabel}</text>
+          <text width={TIME_COL_WIDTH} fg={T().text.base}>{p().timeLabel}</text>
+          <text fg={color()}>{marker(p().relevance)} {p().relevanceLabel}</text>
         </box>
         <Show when={p().phrases}>
-          <box width="100%" flexDirection="row" paddingLeft={1}>
-            <text fg={T().text.muted}>└ </text>
-            <text fg={T().text.feedback.warning.base}>{trunc(p().phrases, 28)}</text>
+          <box width="100%" flexDirection="row" paddingLeft={2}>
+            <text fg={T().text.faint}>└ </text>
+            <text fg={T().text.base}><b>{trunc(p().phrases, 30)}</b></text>
           </box>
         </Show>
         <Show when={summary()}>
-          <box width="100%" flexDirection="row" paddingLeft={1}>
-            <text fg={T().text.muted}>{trunc(summary(), 30)}</text>
+          <box width="100%" flexDirection="row" paddingLeft={2}>
+            <text fg={T().text.muted}>{trunc(summary(), 32)}</text>
           </box>
         </Show>
       </box>
@@ -254,55 +273,12 @@ export async function setup(ctx: Plugin.Context) {
   }
 
   function TiboPanel() {
-    const [data, setData] = createSignal<RadarData | undefined>(undefined);
-    const [failed, setFailed] = createSignal(false);
-    const [clock, setClock] = createSignal("--:--");
-
-    const load = async () => {
-      try {
-        setData(parseRadar(await fetchRadar()));
-        setFailed(false);
-        const d = data();
-        if (d) setClock(tiboStatus(d.timezone).clock);
-      } catch {
-        setFailed(true);
-      }
-    };
-
-    const tickClock = () => {
-      const d = data();
-      if (d) setClock(tiboStatus(d.timezone).clock);
-    };
-
-    void load();
-    const pollTimer = setInterval(load, POLL_MS);
-    const clockTimer = setInterval(tickClock, CLOCK_MS);
-    onCleanup(() => {
-      clearInterval(pollTimer);
-      clearInterval(clockTimer);
-    });
-
-    const phaseLabel = () => {
-      const d = data();
-      return d ? tiboStatus(d.timezone).phase : "";
-    };
-
     return (
-      <box
-        width="100%"
-        flexDirection="column"
-        border={true}
-        borderStyle="single"
-        borderColor={T().border.base}
-        paddingTop={1}
-        paddingBottom={1}
-        paddingLeft={1}
-        paddingRight={1}
-      >
+      <box width="100%" flexDirection="column" marginTop={1}>
         <box width="100%" flexDirection="row" justifyContent="space-between">
-          <text fg={T().text.feedback.info.base}>TIBO 雷达</text>
+          <text fg={T().text.base}><b>TIBO 雷达</b></text>
           <Show when={data()}>
-            <text fg={phaseColor(phaseLabel())}>
+            <text fg={T().text.muted}>
               {phaseLabel()} {clock()}
             </text>
           </Show>
@@ -313,9 +289,8 @@ export async function setup(ctx: Plugin.Context) {
             <text fg={T().text.muted}>{failed() ? "⚠ 获取失败，将重试" : "…加载中"}</text>
           }
         >
-          <text fg={T().text.muted}>{trunc(data()?.locationLabel ?? "", 24)}</text>
-          <box width="100%" marginTop={0}>
-            <text fg={T().border.base}>────────────────────────────</text>
+          <box width="100%" marginBottom={1}>
+            <text fg={T().text.muted}>{trunc(data()?.locationLabel ?? "", 24)}</text>
           </box>
           <Show
             when={(data()?.posts.length ?? 0) > 0}
@@ -325,13 +300,136 @@ export async function setup(ctx: Plugin.Context) {
               {(post) => <PostRow post={post} />}
             </For>
             <Show when={(data()?.posts.length ?? 0) > DISPLAY_POST_LIMIT}>
-              <text fg={T().text.muted}>仅显示最近 {DISPLAY_POST_LIMIT} 条</text>
+              <text fg={T().text.faint}>仅显示最近 {DISPLAY_POST_LIMIT} 条 · /tibo 查看全部</text>
             </Show>
           </Show>
         </Show>
       </box>
     );
   }
+
+  // ── Timeline dialog (full posts, /tibo) ────────────────
+  function PostDetail(props) {
+    const p = () => props.post;
+    const sel = () => props.isSelected;
+    return (
+      <box width="100%" flexDirection="column" backgroundColor={sel() ? T().background.raised.base : undefined}>
+        <box width="100%" flexDirection="row">
+          <text fg={T().text.base}>{sel() ? "› " : "  "}</text>
+          <text width={TIME_COL_WIDTH} fg={T().text.base}>{p().timeLabel}</text>
+          <text fg={signalColor(p().relevance)}>{marker(p().relevance)} {p().relevanceLabel}</text>
+          <Show when={p().tzLabel}>
+            <text fg={T().text.faint}> · {p().tzLabel}</text>
+          </Show>
+        </box>
+        <Show when={p().phrases}>
+          <box width="100%" flexDirection="row" paddingLeft={4}>
+            <text fg={T().text.faint}>└ </text>
+            <text fg={T().text.base}><b>{p().phrases}</b></text>
+          </box>
+        </Show>
+        <Show when={p().translation}>
+          <box width="100%" flexDirection="row" paddingLeft={4}>
+            <text fg={T().text.muted}>{p().translation}</text>
+          </box>
+        </Show>
+        <Show when={p().original}>
+          <box width="100%" flexDirection="row" paddingLeft={4}>
+            <text fg={T().text.faint}>{p().original}</text>
+          </box>
+        </Show>
+      </box>
+    );
+  }
+
+  function Timeline() {
+    const [index, setIndex] = createSignal(0);
+    const posts = () => data()?.posts ?? [];
+    const count = () => posts().length;
+    const selected = () => Math.max(0, Math.min(index(), Math.max(0, count() - 1)));
+    // 每条动态最多 4 行（时间行 + 关键词 + 翻译 + 原文），预留 8 行给头部和页脚。
+    const page = () => Math.max(1, Math.floor((ctx.renderer.height - 8) / 4));
+    const offset = () => Math.floor(selected() / page()) * page();
+    const move = (step: number) =>
+      setIndex(Math.max(0, Math.min(count() - 1, selected() + step)));
+    const turnPage = (direction: -1 | 1) => {
+      const target = offset() + direction * page();
+      if (target >= 0 && target < count()) setIndex(target);
+    };
+
+    // 该层随对话框销毁自动解绑（由组件拥有的 reactive layer）。
+    ctx.keymap.layer(() => ({
+      mode: "global",
+      priority: 100,
+      commands: [
+        { bind: "up", run: () => move(-1) },
+        { bind: "down", run: () => move(1) },
+        { bind: "pageup", run: () => turnPage(-1) },
+        { bind: "pagedown", run: () => turnPage(1) },
+        { bind: "escape", run: () => ctx.ui.dialog.clear() },
+      ],
+    }));
+
+    const updatedLabel = () => {
+      const u = data()?.updatedAt;
+      if (!u) return "";
+      const d = new Date(u);
+      if (Number.isNaN(d.getTime())) return "";
+      const fmt = new Intl.DateTimeFormat("zh-CN", {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+        timeZone: "UTC",
+      });
+      return `${fmt.format(d)} UTC`;
+    };
+
+    return (
+      <box flexDirection="column" height="100%">
+        <box width="100%" flexDirection="row" justifyContent="space-between" marginBottom={1}>
+          <text fg={T().text.base}><b>TIBO 雷达 · 时间线</b></text>
+          <Show when={data()}>
+            <text fg={T().text.muted}>共 {count()} 条{updatedLabel() ? ` · 更新 ${updatedLabel()}` : ""}</text>
+          </Show>
+        </box>
+        <Show
+          when={count() > 0}
+          fallback={
+            <text fg={T().text.muted}>{failed() ? "⚠ 获取失败，将重试" : "…加载中"}</text>
+          }
+        >
+          <For each={posts().slice(offset(), offset() + page())}>
+            {(post, i) => <PostDetail post={post} isSelected={offset() + i() === selected()} />}
+          </For>
+        </Show>
+        <box width="100%" flexDirection="row" justifyContent="space-between" marginTop={1}>
+          <text fg={T().text.faint}>↑↓ 选择 · pgup/pgdn 翻页 · esc 关闭</text>
+          <Show when={count() > 0}>
+            <text fg={T().text.faint}>{Math.floor(offset() / page()) + 1}/{Math.ceil(count() / page())}</text>
+          </Show>
+        </box>
+      </box>
+    );
+  }
+
+  ctx.keymap.layer(() => ({
+    mode: "global",
+    commands: [
+      {
+        id: "omo-tibo-radar.timeline",
+        title: "TIBO 雷达时间线",
+        group: "TIBO 雷达",
+        palette: true,
+        slash: { name: "tibo", aliases: ["tibo-radar"] },
+        run: () => {
+          ctx.ui.dialog.show(() => <Timeline />);
+          ctx.ui.dialog.set({ size: "xlarge", centered: true });
+        },
+      },
+    ],
+  }));
 
   const disposeSidebar = ctx.ui.slot({
     append: "sidebar.content",
