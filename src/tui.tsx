@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { RGBA } from "@opentui/core";
-import { Plugin } from "@opencode-ai/plugin/tui";
+import { Plugin } from "@opencode/plugin/tui";
 import { createSignal, For, onCleanup, Show } from "solid-js";
 
 const RADAR_URL = "https://codexradar.com/";
@@ -30,29 +29,6 @@ type RadarData = {
   posts: TiboPost[];
   timezone: string;
   locationLabel: string;
-};
-
-// ── Colors ───────────────────────────────────────────────
-const C = {
-  border: RGBA.fromHex("#3b4261"),
-  title: RGBA.fromHex("#7aa2f7"),
-  phase: {
-    清晨: RGBA.fromHex("#7dcfff"),
-    上班: RGBA.fromHex("#9ece6a"),
-    可能在线: RGBA.fromHex("#e0af68"),
-    睡觉: RGBA.fromHex("#565f89"),
-    周末: RGBA.fromHex("#7aa2f7"),
-  },
-  signal: {
-    direct: RGBA.fromHex("#f7768e"),
-    indirect: RGBA.fromHex("#e0af68"),
-    none: RGBA.fromHex("#565f89"),
-  },
-  keyword: RGBA.fromHex("#ff9e64"),
-  summary: RGBA.fromHex("#a9b1d6"),
-  dim: RGBA.fromHex("#565f89"),
-  sep: RGBA.fromHex("#2f3550"),
-  time: RGBA.fromHex("#c0caf8"),
 };
 
 // ── Parser ───────────────────────────────────────────────
@@ -213,14 +189,41 @@ function trunc(text: string, width: number): string {
     out += ch;
     w += cw;
   }
-  return out;
+  return text;
 }
 
 // ── Plugin ───────────────────────────────────────────────
-export async function setup(api) {
+export async function setup(ctx: Plugin.Context) {
+  // Reactive theme accessor: reading inside render keeps colors live when
+  // the theme or mode switches (same pattern as opencode-plugin-agentbar).
+  const T = () => ctx.theme;
+
+  const phaseColor = (phase: string) => {
+    const t = T();
+    switch (phase) {
+      case "清晨":
+        return t.text.feedback.info.base;
+      case "上班":
+        return t.text.feedback.success.base;
+      case "可能在线":
+        return t.text.feedback.warning.base;
+      case "周末":
+        return t.text.feedback.info.base;
+      default: // 睡觉 / 未知
+        return t.text.muted;
+    }
+  };
+
+  const signalColor = (relevance: Relevance) => {
+    const t = T();
+    if (relevance === "direct") return t.text.feedback.error.base;
+    if (relevance === "indirect") return t.text.feedback.warning.base;
+    return t.text.faint;
+  };
+
   function PostRow(props) {
     const p = () => props.post;
-    const color = () => C.signal[p().relevance];
+    const color = () => signalColor(p().relevance);
     const marker = () =>
       p().relevance === "direct"
         ? "●"
@@ -231,19 +234,19 @@ export async function setup(api) {
     return (
       <box width="100%" flexDirection="column" paddingLeft={1} marginBottom={0}>
         <box width="100%" flexDirection="row">
-          <text fg={C.time}>{p().timeLabel}</text>
-          <text fg={C.dim}> </text>
+          <text fg={T().text.base}>{p().timeLabel}</text>
+          <text fg={T().text.muted}> </text>
           <text fg={color()}>{marker()} {p().relevanceLabel}</text>
         </box>
         <Show when={p().phrases}>
           <box width="100%" flexDirection="row" paddingLeft={1}>
-            <text fg={C.dim}>└ </text>
-            <text fg={C.keyword}>{trunc(p().phrases, 28)}</text>
+            <text fg={T().text.muted}>└ </text>
+            <text fg={T().text.feedback.warning.base}>{trunc(p().phrases, 28)}</text>
           </box>
         </Show>
         <Show when={summary()}>
           <box width="100%" flexDirection="row" paddingLeft={1}>
-            <text fg={C.dim}>{trunc(summary(), 30)}</text>
+            <text fg={T().text.muted}>{trunc(summary(), 30)}</text>
           </box>
         </Show>
       </box>
@@ -290,16 +293,16 @@ export async function setup(api) {
         flexDirection="column"
         border={true}
         borderStyle="single"
-        borderColor={C.border}
+        borderColor={T().border.base}
         paddingTop={1}
         paddingBottom={1}
         paddingLeft={1}
         paddingRight={1}
       >
         <box width="100%" flexDirection="row" justifyContent="space-between">
-          <text fg={C.title}>TIBO 雷达</text>
+          <text fg={T().text.feedback.info.base}>TIBO 雷达</text>
           <Show when={data()}>
-            <text fg={C.phase[phaseLabel()]}>
+            <text fg={phaseColor(phaseLabel())}>
               {phaseLabel()} {clock()}
             </text>
           </Show>
@@ -307,22 +310,22 @@ export async function setup(api) {
         <Show
           when={data()}
           fallback={
-            <text fg={C.dim}>{failed() ? "⚠ 获取失败，将重试" : "…加载中"}</text>
+            <text fg={T().text.muted}>{failed() ? "⚠ 获取失败，将重试" : "…加载中"}</text>
           }
         >
-          <text fg={C.dim}>{trunc(data()?.locationLabel ?? "", 24)}</text>
+          <text fg={T().text.muted}>{trunc(data()?.locationLabel ?? "", 24)}</text>
           <box width="100%" marginTop={0}>
-            <text fg={C.dim}>────────────────────────────</text>
+            <text fg={T().border.base}>────────────────────────────</text>
           </box>
           <Show
             when={(data()?.posts.length ?? 0) > 0}
-            fallback={<text fg={C.dim}>暂无动态（数据源结构可能已变化）</text>}
+            fallback={<text fg={T().text.muted}>暂无动态（数据源结构可能已变化）</text>}
           >
             <For each={visiblePosts(data()?.posts ?? [])}>
               {(post) => <PostRow post={post} />}
             </For>
             <Show when={(data()?.posts.length ?? 0) > DISPLAY_POST_LIMIT}>
-              <text fg={C.dim}>仅显示最近 {DISPLAY_POST_LIMIT} 条</text>
+              <text fg={T().text.muted}>仅显示最近 {DISPLAY_POST_LIMIT} 条</text>
             </Show>
           </Show>
         </Show>
@@ -330,7 +333,7 @@ export async function setup(api) {
     );
   }
 
-  const disposeSidebar = api.ui.slot({
+  const disposeSidebar = ctx.ui.slot({
     append: "sidebar.content",
     render: () => <TiboPanel />,
   });
