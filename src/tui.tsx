@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
+import { MouseButton } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
 import { createSignal, For, onCleanup, Show } from "solid-js";
 
@@ -274,7 +275,17 @@ export async function setup(ctx: Plugin.Context) {
 
   function TiboPanel() {
     return (
-      <box width="100%" flexDirection="column" marginTop={1}>
+      <box
+        width="100%"
+        flexDirection="column"
+        marginTop={1}
+        onMouseUp={(event) => {
+          // 左键松开时打开（与 agentbar 一致：按下后松开落在弹窗外不会立即关闭）。
+          if (event.button !== MouseButton.LEFT) return;
+          event.stopPropagation();
+          openTimeline();
+        }}
+      >
         <box width="100%" flexDirection="row" justifyContent="space-between">
           <text fg={T().text.base}><b>TIBO 雷达</b></text>
           <Show when={data()}>
@@ -300,7 +311,7 @@ export async function setup(ctx: Plugin.Context) {
               {(post) => <PostRow post={post} />}
             </For>
             <Show when={(data()?.posts.length ?? 0) > DISPLAY_POST_LIMIT}>
-              <text fg={T().text.faint}>仅显示最近 {DISPLAY_POST_LIMIT} 条 · /tibo 查看全部</text>
+              <text fg={T().text.faint}>仅显示最近 {DISPLAY_POST_LIMIT} 条 · 点击或 /tibo 查看全部</text>
             </Show>
           </Show>
         </Show>
@@ -313,7 +324,16 @@ export async function setup(ctx: Plugin.Context) {
     const p = () => props.post;
     const sel = () => props.isSelected;
     return (
-      <box width="100%" flexDirection="column" backgroundColor={sel() ? T().background.raised.base : undefined}>
+      <box
+        width="100%"
+        flexDirection="column"
+        backgroundColor={sel() ? T().background.raised.base : undefined}
+        onMouseUp={(event) => {
+          if (event.button !== MouseButton.LEFT) return;
+          event.stopPropagation();
+          props.onSelect?.();
+        }}
+      >
         <box width="100%" flexDirection="row">
           <text fg={T().text.base}>{sel() ? "› " : "  "}</text>
           <text width={TIME_COL_WIDTH} fg={T().text.base}>{p().timeLabel}</text>
@@ -401,7 +421,13 @@ export async function setup(ctx: Plugin.Context) {
           }
         >
           <For each={posts().slice(offset(), offset() + page())}>
-            {(post, i) => <PostDetail post={post} isSelected={offset() + i() === selected()} />}
+            {(post, i) => (
+              <PostDetail
+                post={post}
+                isSelected={offset() + i() === selected()}
+                onSelect={() => setIndex(offset() + i())}
+              />
+            )}
           </For>
         </Show>
         <box width="100%" flexDirection="row" justifyContent="space-between" marginTop={1}>
@@ -414,6 +440,11 @@ export async function setup(ctx: Plugin.Context) {
     );
   }
 
+  function openTimeline() {
+    ctx.ui.dialog.show(() => <Timeline />);
+    ctx.ui.dialog.set({ size: "xlarge", centered: true });
+  }
+
   ctx.keymap.layer(() => ({
     mode: "global",
     commands: [
@@ -423,10 +454,7 @@ export async function setup(ctx: Plugin.Context) {
         group: "TIBO 雷达",
         palette: true,
         slash: { name: "tibo", aliases: ["tibo-radar"] },
-        run: () => {
-          ctx.ui.dialog.show(() => <Timeline />);
-          ctx.ui.dialog.set({ size: "xlarge", centered: true });
-        },
+        run: () => openTimeline(),
       },
     ],
   }));

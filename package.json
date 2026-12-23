@@ -1,6 +1,6 @@
 {
   "name": "omo-tibo-radar",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "packageManager": "pnpm@11.25.0",
   "type": "module",
   "description": "OpenCode V2 TUI plugin: Tibo status and reset-signal tweet timeline from codexradar.com",
